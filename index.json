@@ -700,15 +700,15 @@
       "id": "solis_battery",
       "path": "blueprints/battery/solis_battery.yaml",
       "name": "Ventra-EMS — Solis hybrid battery",
-      "description": "Lets Ventra-EMS charge and discharge the battery of a Solis hybrid inverter through the remote control (RC force charge / discharge) of the Solis Modbus integration (Pho3niX90/solis_modbus). While the battery's Ventra-EMS \"take control\" (switch.ems_<id>_take_control) is on, the Ventra-EMS setpoint (number.ems_<id>_battery_power, in W: − = charge, + = discharge) decides the command: force discharge with the setpoint as discharge power, or force charge with it as charge power (the other power is 0). The command is selected first and every cycle: Solis only accepts the powers after it, and it keeps the inverter's RC timeout (1–30 min) from running out. The powers are only written when they differ. While take control is off, the command goes to \"None\", so the inverter runs its own mode again. Checked every 15 seconds and when take control changes. The powers' unit (W or kW) is read from the entities and the values are kept inside their range. Version 1.",
-      "version": 1,
+      "description": "Lets Ventra-EMS charge and discharge the battery of a Solis hybrid inverter through the remote control (RC force charge / discharge) of the Solis Modbus integration (Pho3niX90/solis_modbus). While the battery's Ventra-EMS \"take control\" (switch.ems_<id>_take_control) is on, the Ventra-EMS setpoint (number.ems_<id>_battery_power, in W: − = charge, + = discharge) decides the command: force discharge with the setpoint as discharge power, or force charge with it as charge power (the other power is 0). The command is selected first and every cycle: Solis only accepts the powers after it, and it keeps the inverter's RC timeout (1–30 min) from running out. The powers are only written when they differ. While take control is off, both powers go back to 0 and the command to \"None\", so the inverter runs its own mode again and no old power is left behind. Checked every 15 seconds and when take control changes. The powers' unit (W or kW) is read from the entities and the values are kept inside their range. Version 2.",
+      "version": 2,
       "device_types": [
         "battery"
       ],
       "brand": "Solis",
       "min_ems_version": "1.0.561",
       "max_ems_version": null,
-      "sha256": "abd25d57a64a23da85efbdc42c33571ee2191bee169587fbac41f28cc29bb231",
+      "sha256": "93cc1d6b8ec38ee66cfbc866bcda2367745363d1be09d2de0836213ba1557098",
       "inputs": [
         {
           "name": "ems_take_control",
@@ -788,6 +788,176 @@
               ]
             }
           }
+        },
+        {
+          "name": "option_charge",
+          "section": null,
+          "title": "Command for \"charge\"",
+          "description": "The RC force option used while Ventra-EMS charges the battery.",
+          "selector": {
+            "text": {}
+          },
+          "default": "Solis RC Force Battery Charge"
+        },
+        {
+          "name": "option_discharge",
+          "section": null,
+          "title": "Command for \"discharge\"",
+          "description": "The RC force option used while Ventra-EMS discharges the battery.",
+          "selector": {
+            "text": {}
+          },
+          "default": "Solis RC Force Battery Discharge"
+        },
+        {
+          "name": "option_off",
+          "section": null,
+          "title": "Command for \"released\"",
+          "description": "The RC force option that gives the battery back to the inverter.",
+          "selector": {
+            "text": {}
+          },
+          "default": "None"
+        }
+      ]
+    },
+    {
+      "id": "solis_battery_standby",
+      "path": "blueprints/battery/solis_battery_standby.yaml",
+      "name": "Ventra-EMS — Solis hybrid battery with standby",
+      "description": "Like \"Ventra-EMS — Solis hybrid battery\" (RC force charge / discharge through the Solis Modbus integration, Pho3niX90/solis_modbus), and it puts the inverter in standby while Ventra-EMS doesn't use it: some Solis inverters use about 360 W idle and 60 W in standby. While take control is on and the setpoint has been 0 for \"Idle before standby\" (default 30 minutes), the power state switch goes off (standby, within about 10 seconds) — but only when the inverter has been running for \"Running before standby again\" (default 4 hours), so it switches a few times a day at most. As soon as the setpoint isn't 0, or Ventra-EMS hands the battery back (both powers back to 0, the command to \"None\"), the switch goes on again; the inverter needs about 90 seconds to run, during which the other batteries or the grid cover. In standby nothing is written to the inverter. Checked every 15 seconds, when the setpoint changes and when take control changes. Version 2.",
+      "version": 2,
+      "device_types": [
+        "battery"
+      ],
+      "brand": "Solis",
+      "min_ems_version": "1.0.561",
+      "max_ems_version": null,
+      "sha256": "20963e14c37c5a3a846c0d723949dc56aa6e253515ea575f001382fcf759dc2c",
+      "inputs": [
+        {
+          "name": "ems_take_control",
+          "section": null,
+          "title": "Ventra-EMS take control",
+          "description": "On while Ventra-EMS controls the battery, e.g. switch.ems_solis_take_control.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "integration": "ventra_ems",
+                  "domain": "switch"
+                }
+              ]
+            }
+          },
+          "ems_role": "take_control"
+        },
+        {
+          "name": "ems_setpoint",
+          "section": null,
+          "title": "Ventra-EMS battery power",
+          "description": "The battery setpoint made by Ventra-EMS (W), e.g. number.ems_solis_battery_power.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "integration": "ventra_ems",
+                  "domain": "number"
+                }
+              ]
+            }
+          },
+          "ems_role": "setpoint"
+        },
+        {
+          "name": "force_command",
+          "section": null,
+          "title": "RC force charge/discharge",
+          "description": "The Solis select with the remote control command, e.g. select.rc_force_charge_discharge.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "domain": "select"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "charge_power",
+          "section": null,
+          "title": "RC force battery charge power",
+          "description": "The Solis number with the charge power, e.g. number.solis_s6_eh3p_rc_force_battery_charge_power.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "domain": "number"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "discharge_power",
+          "section": null,
+          "title": "RC force battery discharge power",
+          "description": "The Solis number with the discharge power, e.g. number.solis_s6_eh3p_rc_force_battery_discharge_power.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "domain": "number"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "power_state",
+          "section": null,
+          "title": "Inverter power state",
+          "description": "The Solis switch that runs the inverter (on) or puts it in standby (off), e.g. switch.power_state.",
+          "selector": {
+            "entity": {
+              "filter": [
+                {
+                  "domain": "switch"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "idle_minutes",
+          "section": null,
+          "title": "Idle before standby",
+          "description": "The setpoint has to be 0 this long before the inverter goes to standby.",
+          "selector": {
+            "number": {
+              "min": 5,
+              "max": 240,
+              "step": 5,
+              "unit_of_measurement": "min"
+            }
+          },
+          "default": 30
+        },
+        {
+          "name": "running_hours",
+          "section": null,
+          "title": "Running before standby again",
+          "description": "The inverter only goes to standby again after running this long since it was woken, so it switches a few times a day at most.",
+          "selector": {
+            "number": {
+              "min": 0.5,
+              "max": 12,
+              "step": 0.5,
+              "unit_of_measurement": "h"
+            }
+          },
+          "default": 4
         },
         {
           "name": "option_charge",

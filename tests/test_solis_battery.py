@@ -38,8 +38,23 @@ def test_controlled_selects_the_command_before_the_powers(blueprint):
 
 
 def test_released_hands_the_battery_back(blueprint):
-    (command,) = _branches(blueprint)["off"]
+    """Both powers back to 0 first (user, 2026-11-22: the last power stayed in the inverter), then "None";
+    a power that can't be written never keeps the command from "None"."""
+    charge, discharge, command = _branches(blueprint)["off"]
+    for step, name in ((charge, "charge"), (discharge, "discharge")):
+        action = step["then"][0]
+        assert action["action"] == "number.set_value" and action["data"]["value"] == "{{ %s_zero }}" % name
+        assert str(action["target"]["entity_id"]) == f"{name}_power" and action["continue_on_error"] is True
+        assert f"!= ({name}_zero" in step["if"][0]["value_template"]                     # only when it isn't 0 yet
     assert str(command["then"][0]["data"]["option"]) == "option_off"
+
+
+@pytest.mark.parametrize("minimum, zero", [(0, "0"), (None, "0"), (100, "100.0")])
+def test_released_power_is_zero_within_its_range(blueprint, minimum, zero):
+    environment = jinja2.Environment()
+    environment.globals.update(state_attr=lambda entity_id, name: minimum if name == "min" else None)
+    value = environment.from_string(blueprint["variables"]["charge_zero"]).render(charge_power="number.charge").strip()
+    assert float(value) == float(zero)
 
 
 def _render(blueprint, variable, setpoint, unit="W", maximum=10000):

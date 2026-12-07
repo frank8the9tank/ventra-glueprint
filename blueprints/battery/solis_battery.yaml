@@ -1,4 +1,4 @@
-# ventra-ems-blueprint-version: 1
+# ventra-ems-blueprint-version: 2
 # ventra-ems-device-types: battery
 # ventra-ems-brand: Solis
 # ventra-ems-min-version: 1.0.561
@@ -15,10 +15,10 @@ blueprint:
     the command: force discharge with the setpoint as discharge power, or force charge with it as
     charge power (the other power is 0). The command is selected first and every cycle: Solis only
     accepts the powers after it, and it keeps the inverter's RC timeout (1–30 min) from running
-    out. The powers are only written when they differ. While take control is off, the command goes
-    to "None", so the inverter runs its own mode again. Checked every 15 seconds and when take
-    control changes. The powers' unit (W or kW) is read from the entities and the values are kept
-    inside their range. Version 1.
+    out. The powers are only written when they differ. While take control is off, both powers go
+    back to 0 and the command to "None", so the inverter runs its own mode again and no old power
+    is left behind. Checked every 15 seconds and when take control changes. The powers' unit (W or
+    kW) is read from the entities and the values are kept inside their range. Version 2.
   domain: automation
   input:
     ems_take_control:
@@ -102,6 +102,9 @@ variables:
     {% set high = state_attr(discharge_power, 'max') | float(value) %}
     {% set value = [[value, low] | max, high] | min %}
     {{ (value | round(3)) if unit == 'kw' else (value | int) }}
+  # released: both powers back to 0 (user, 2026-11-22: the last power stayed in the inverter), within their range
+  charge_zero: "{{ [0, state_attr(charge_power, 'min') | float(0)] | max }}"
+  discharge_zero: "{{ [0, state_attr(discharge_power, 'min') | float(0)] | max }}"
 
 triggers:
   - trigger: time_pattern          # every 15 s: the inverter stays in line with Ventra-EMS
@@ -161,6 +164,26 @@ actions:
             entity_id: !input ems_take_control
             state: "off"
         sequence:
+          - if:
+              - condition: template
+                value_template: "{{ (states(charge_power) | float(-1)) != (charge_zero | float(0)) }}"
+            then:
+              - action: number.set_value
+                continue_on_error: true            # an unavailable power never keeps the command from "None"
+                target:
+                  entity_id: !input charge_power
+                data:
+                  value: "{{ charge_zero }}"
+          - if:
+              - condition: template
+                value_template: "{{ (states(discharge_power) | float(-1)) != (discharge_zero | float(0)) }}"
+            then:
+              - action: number.set_value
+                continue_on_error: true            # an unavailable power never keeps the command from "None"
+                target:
+                  entity_id: !input discharge_power
+                data:
+                  value: "{{ discharge_zero }}"
           - if:
               - condition: template
                 value_template: "{{ states(force_command) != option_off }}"

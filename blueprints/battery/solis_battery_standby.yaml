@@ -1,0 +1,277 @@
+# ventra-ems-blueprint-version: 2
+# ventra-ems-device-types: battery
+# ventra-ems-brand: Solis
+# ventra-ems-min-version: 1.0.561
+# ventra-ems-max-version:
+# Installed and updated by the Ventra-EMS add-on. Don't edit this file: an update replaces it.
+# To change it, copy it under another name first.
+blueprint:
+  name: Ventra-EMS — Solis hybrid battery with standby
+  description: >-
+    Like "Ventra-EMS — Solis hybrid battery" (RC force charge / discharge through the Solis Modbus
+    integration, Pho3niX90/solis_modbus), and it puts the inverter in standby while Ventra-EMS doesn't
+    use it: some Solis inverters use about 360 W idle and 60 W in standby. While take control is on and
+    the setpoint has been 0 for "Idle before standby" (default 30 minutes), the power state switch goes
+    off (standby, within about 10 seconds) — but only when the inverter has been running for "Running
+    before standby again" (default 4 hours), so it switches a few times a day at most. As soon as the
+    setpoint isn't 0, or Ventra-EMS hands the battery back (both powers back to 0, the command to
+    "None"), the switch goes on again; the inverter needs
+    about 90 seconds to run, during which the other batteries or the grid cover. In standby nothing is
+    written to the inverter. Checked every 15 seconds, when the setpoint changes and when take control
+    changes. Version 2.
+  domain: automation
+  input:
+    ems_take_control:
+      name: Ventra-EMS take control
+      description: On while Ventra-EMS controls the battery, e.g. switch.ems_solis_take_control.
+      selector:
+        entity:
+          filter:
+            - integration: ventra_ems
+              domain: switch
+    ems_setpoint:
+      name: Ventra-EMS battery power
+      description: The battery setpoint made by Ventra-EMS (W), e.g. number.ems_solis_battery_power.
+      selector:
+        entity:
+          filter:
+            - integration: ventra_ems
+              domain: number
+    force_command:
+      name: RC force charge/discharge
+      description: The Solis select with the remote control command, e.g. select.rc_force_charge_discharge.
+      selector:
+        entity:
+          filter:
+            - domain: select
+    charge_power:
+      name: RC force battery charge power
+      description: The Solis number with the charge power, e.g. number.solis_s6_eh3p_rc_force_battery_charge_power.
+      selector:
+        entity:
+          filter:
+            - domain: number
+    discharge_power:
+      name: RC force battery discharge power
+      description: The Solis number with the discharge power, e.g. number.solis_s6_eh3p_rc_force_battery_discharge_power.
+      selector:
+        entity:
+          filter:
+            - domain: number
+    power_state:
+      name: Inverter power state
+      description: The Solis switch that runs the inverter (on) or puts it in standby (off), e.g. switch.power_state.
+      selector:
+        entity:
+          filter:
+            - domain: switch
+    idle_minutes:
+      name: Idle before standby
+      description: The setpoint has to be 0 this long before the inverter goes to standby.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 240
+          step: 5
+          unit_of_measurement: min
+    running_hours:
+      name: Running before standby again
+      description: The inverter only goes to standby again after running this long since it was woken, so it switches a few times a day at most.
+      default: 4
+      selector:
+        number:
+          min: 0.5
+          max: 12
+          step: 0.5
+          unit_of_measurement: h
+    option_charge:
+      name: Command for "charge"
+      description: The RC force option used while Ventra-EMS charges the battery.
+      default: Solis RC Force Battery Charge
+      selector:
+        text: {}
+    option_discharge:
+      name: Command for "discharge"
+      description: The RC force option used while Ventra-EMS discharges the battery.
+      default: Solis RC Force Battery Discharge
+      selector:
+        text: {}
+    option_off:
+      name: Command for "released"
+      description: The RC force option that gives the battery back to the inverter.
+      default: None
+      selector:
+        text: {}
+
+variables:
+  ems_take_control: !input ems_take_control
+  ems_setpoint: !input ems_setpoint
+  force_command: !input force_command
+  charge_power: !input charge_power
+  discharge_power: !input discharge_power
+  power_state: !input power_state
+  idle_minutes: !input idle_minutes
+  running_hours: !input running_hours
+  option_off: !input option_off
+  setpoint: "{{ states(ems_setpoint) | float(0) }}"
+  # a setpoint under 1 W counts as 0
+  in_use: "{{ (states(ems_setpoint) | float(0)) | abs >= 1 }}"
+  asleep: "{{ is_state(power_state, 'off') }}"
+  # the setpoint has been 0 for idle_minutes
+  idle_long: >-
+    {% set entity = expand(ems_setpoint) | first %}
+    {{ (states(ems_setpoint) | float(0)) | abs < 1 and entity is defined and entity
+       and (now() - entity.last_changed).total_seconds() >= (idle_minutes | float(30)) * 60 }}
+  # the inverter has been running for running_hours since it was last switched on
+  running_long: >-
+    {% set entity = expand(power_state) | first %}
+    {{ entity is defined and entity and entity.state == 'on'
+       and (now() - entity.last_changed).total_seconds() >= (running_hours | float(4)) * 3600 }}
+  # Ventra-EMS: − = charge, + = discharge (W) → the size, in each power's own unit, inside its range
+  charge_value: >-
+    {% set watts = [0 - (states(ems_setpoint) | float(0)), 0] | max %}
+    {% set unit = (state_attr(charge_power, 'unit_of_measurement') or 'W') | lower %}
+    {% set value = watts / 1000 if unit == 'kw' else watts %}
+    {% set low = state_attr(charge_power, 'min') | float(value) %}
+    {% set high = state_attr(charge_power, 'max') | float(value) %}
+    {% set value = [[value, low] | max, high] | min %}
+    {{ (value | round(3)) if unit == 'kw' else (value | int) }}
+  discharge_value: >-
+    {% set watts = [states(ems_setpoint) | float(0), 0] | max %}
+    {% set unit = (state_attr(discharge_power, 'unit_of_measurement') or 'W') | lower %}
+    {% set value = watts / 1000 if unit == 'kw' else watts %}
+    {% set low = state_attr(discharge_power, 'min') | float(value) %}
+    {% set high = state_attr(discharge_power, 'max') | float(value) %}
+    {% set value = [[value, low] | max, high] | min %}
+    {{ (value | round(3)) if unit == 'kw' else (value | int) }}
+  # released: both powers back to 0 (user, 2026-11-22: the last power stayed in the inverter), within their range
+  charge_zero: "{{ [0, state_attr(charge_power, 'min') | float(0)] | max }}"
+  discharge_zero: "{{ [0, state_attr(discharge_power, 'min') | float(0)] | max }}"
+
+triggers:
+  - trigger: time_pattern          # every 15 s: the inverter stays in line with Ventra-EMS
+    seconds: /15
+  - trigger: state                 # a setpoint that isn't 0 wakes it at once
+    entity_id: !input ems_setpoint
+  - trigger: state
+    entity_id: !input ems_take_control
+  - trigger: homeassistant
+    event: start
+
+conditions: []
+
+actions:
+  - choose:
+      - alias: Controlled
+        conditions:
+          - condition: state
+            entity_id: !input ems_take_control
+            state: "on"
+        sequence:
+          - choose:
+              - alias: Wake up
+                conditions:
+                  - condition: template
+                    value_template: "{{ asleep and in_use }}"
+                sequence:
+                  - action: switch.turn_on
+                    target:
+                      entity_id: !input power_state
+              - alias: Standby
+                conditions:
+                  - condition: template
+                    value_template: "{{ not asleep and idle_long and running_long }}"
+                sequence:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: !input power_state
+              - alias: Running
+                conditions:
+                  - condition: template
+                    value_template: "{{ not asleep }}"
+                sequence:
+                  - if:
+                      - alias: Discharge
+                        condition: template
+                        value_template: "{{ setpoint > 0 }}"
+                    then:
+                      - action: select.select_option
+                        continue_on_error: true            # the first seconds after a wake-up
+                        target:
+                          entity_id: !input force_command
+                        data:
+                          option: !input option_discharge
+                    else:
+                      - action: select.select_option
+                        continue_on_error: true
+                        target:
+                          entity_id: !input force_command
+                        data:
+                          option: !input option_charge
+                  - if:
+                      - condition: template
+                        value_template: "{{ (states(charge_power) | float(-1)) != (charge_value | float(0)) }}"
+                    then:
+                      - action: number.set_value
+                        continue_on_error: true
+                        target:
+                          entity_id: !input charge_power
+                        data:
+                          value: "{{ charge_value }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ (states(discharge_power) | float(-1)) != (discharge_value | float(0)) }}"
+                    then:
+                      - action: number.set_value
+                        continue_on_error: true
+                        target:
+                          entity_id: !input discharge_power
+                        data:
+                          value: "{{ discharge_value }}"
+      - alias: Released
+        conditions:
+          - condition: state
+            entity_id: !input ems_take_control
+            state: "off"
+        sequence:
+          - if:                              # handed back: the inverter runs again on its own
+              - condition: template
+                value_template: "{{ asleep }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: !input power_state
+          - if:
+              - condition: template
+                value_template: "{{ (states(charge_power) | float(-1)) != (charge_zero | float(0)) }}"
+            then:
+              - action: number.set_value
+                continue_on_error: true
+                target:
+                  entity_id: !input charge_power
+                data:
+                  value: "{{ charge_zero }}"
+          - if:
+              - condition: template
+                value_template: "{{ (states(discharge_power) | float(-1)) != (discharge_zero | float(0)) }}"
+            then:
+              - action: number.set_value
+                continue_on_error: true
+                target:
+                  entity_id: !input discharge_power
+                data:
+                  value: "{{ discharge_zero }}"
+          - if:
+              - condition: template
+                value_template: "{{ states(force_command) != option_off }}"
+            then:
+              - action: select.select_option
+                continue_on_error: true
+                target:
+                  entity_id: !input force_command
+                data:
+                  option: !input option_off
+
+mode: single
+max_exceeded: silent
