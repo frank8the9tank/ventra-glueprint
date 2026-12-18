@@ -29,7 +29,8 @@ def test_picks_the_entities_of_both_integrations(blueprint):
     number.ems_evcharger1_current (the add-on's control_entities.ev_charger); the charger's from OCPP.
     No phases, voltage or step: Ventra-EMS's current has them already, even amps are built in."""
     inputs = blueprint["blueprint"]["input"]
-    assert set(inputs) == {"ems_take_control", "ems_current", "connector_status", "maximum_current", "charge_control"}
+    assert set(inputs) == {"ems_take_control", "ems_current", "connector_status", "maximum_current", "charge_control",
+                           "maximum_current_limit", "session_current_limit"}
     assert inputs["ems_current"]["selector"]["entity"]["filter"][0] == {"integration": "ventra_ems", "domain": "number"}
     assert "number.ems_evcharger1_current" in inputs["ems_current"]["description"]
     for name, domain in (("connector_status", "sensor"), ("maximum_current", "number"), ("charge_control", "switch")):
@@ -46,7 +47,7 @@ def test_checks_every_15_seconds_on_plugging_in_and_on_take_control(blueprint):
 def test_controlled_with_a_car_sets_the_current_and_starts_charging(blueprint):
     branch = _branches(blueprint)[0]
     assert branch["conditions"][0] == {"condition": "state", "entity_id": "ems_take_control", "state": "on"}
-    set_current, start = branch["sequence"]
+    set_current, session, start = branch["sequence"]
     assert set_current["target"]["entity_id"] == "maximum_current" and set_current["data"]["value"] == "{{ target_current }}"
     assert start["then"][-1]["action"] == "switch.turn_on"
 
@@ -70,3 +71,26 @@ def _amps(blueprint, current):
 ])
 def test_the_current_becomes_even_amps_from_six(blueprint, current, expected):
     assert _amps(blueprint, current) == expected
+
+
+def _session_due(step, limit_entity, limit_state, maximum=16):
+    """The session-limit step's condition rendered as Home Assistant would (states() of the session limit)."""
+    template = step["if"][0]["value_template"]
+    env = jinja2.Environment()
+    env.filters["float"] = lambda value, default=0.0: float(value) if str(value).replace(".", "", 1).isdigit() else default
+    return env.from_string(template).render(session_limit=limit_entity, session_maximum=maximum,
+                                            states=lambda entity: limit_state).strip() == "True"
+
+
+def test_the_session_current_limit_is_kept_at_the_maximum(blueprint):
+    """User, 2026-12-11: the charger uses the lowest of its limits; a session limit left lower held a car back."""
+    inputs = blueprint["blueprint"]["input"]
+    assert inputs["session_current_limit"]["default"] == ""
+    assert inputs["session_current_limit"]["selector"]["entity"]["filter"][0] == {"integration": "ocpp", "domain": "number"}
+    step = _branches(blueprint)[0]["sequence"][1]
+    assert step["then"][0]["action"] == "number.set_value" and step["then"][0]["target"]["entity_id"] == "{{ session_limit }}"
+    assert step["then"][0]["data"]["value"] == "{{ session_maximum | int }}"
+    assert _session_due(step, "number.charger1_session_current_limit", "10")             # lower: set to 16
+    assert not _session_due(step, "number.charger1_session_current_limit", "16")         # already there
+    assert not _session_due(step, "number.charger1_session_current_limit", "unavailable")  # no session running
+    assert not _session_due(step, "", "10")                                              # not set: nothing

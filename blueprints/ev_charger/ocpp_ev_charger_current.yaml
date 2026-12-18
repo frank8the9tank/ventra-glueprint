@@ -1,4 +1,4 @@
-# ventra-ems-blueprint-version: 1
+# ventra-ems-blueprint-version: 2
 # ventra-ems-device-types: ev_charger
 # ventra-ems-brand: OCPP
 # ventra-ems-min-version: 1.0.638
@@ -14,7 +14,9 @@ blueprint:
     is on and a car is plugged in, that current — rounded to even amps, at least 6 A — goes to the
     charger's maximum current and charging is switched on. While take control is off, charging is
     switched off and the maximum current goes back to 6 A. Checked every 15 seconds (OCPP chargers
-    need time per command), when a car is plugged in and when take control changes. Version 1.
+    need time per command), when a car is plugged in and when take control changes.
+    The charger's session current limit (optional) is kept at the maximum current while charging:
+    the charger uses the lowest of its limits. Version 2.
   domain: automation
   input:
     ems_take_control:
@@ -57,8 +59,30 @@ blueprint:
           filter:
             - integration: ocpp
               domain: switch
+    maximum_current_limit:
+      name: Maximum current
+      description: The highest charging current the charger and its connection allow (A); the session current limit is kept at this.
+      default: 16
+      selector:
+        number:
+          min: 1
+          max: 80
+          step: 1
+          unit_of_measurement: A
+          mode: box
+    session_current_limit:
+      name: Charger session current limit (optional)
+      description: The OCPP session current limit, e.g. number.charger1_session_current_limit. Kept at the maximum while charging, so it never holds the car lower.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - integration: ocpp
+              domain: number
 
 variables:
+  session_limit: !input session_current_limit
+  session_maximum: !input maximum_current_limit
   ems_current: !input ems_current
   # Ventra-EMS's current (A; its limits and the car's phases are already in it) → even amps, at least 6
   target_current: >-
@@ -98,6 +122,17 @@ actions:
               entity_id: !input maximum_current
             data:
               value: "{{ target_current }}"
+          - if:                                # the charger's session limit at the maximum (optional): the lowest limit wins
+              - condition: template
+                value_template: >-
+                  {{ session_limit not in ('', none) and states(session_limit) not in ('unknown', 'unavailable')
+                     and states(session_limit) | float(0) != session_maximum | float(16) }}
+            then:
+              - action: number.set_value
+                target:
+                  entity_id: "{{ session_limit }}"
+                data:
+                  value: "{{ session_maximum | int }}"
           - if:
               - condition: state
                 entity_id: !input charge_control

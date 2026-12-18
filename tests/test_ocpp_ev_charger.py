@@ -47,7 +47,7 @@ def test_controlled_with_a_car_sets_the_current_and_starts_charging(blueprint):
     branch = _branches(blueprint)[0]
     assert branch["conditions"][0] == {"condition": "state", "entity_id": "ems_take_control", "state": "on"}
     assert set(branch["conditions"][1]["state"]) == {"Preparing", "Charging", "SuspendedEV", "SuspendedEVSE", "Finishing"}
-    set_current, start = branch["sequence"]
+    set_current, session, start = branch["sequence"]
     assert set_current["action"] == "number.set_value" and set_current["target"]["entity_id"] == "maximum_current"
     assert set_current["data"]["value"] == "{{ target_current }}"
     assert start["if"][0]["state"] == "off" and start["then"][-1]["action"] == "switch.turn_on"
@@ -82,3 +82,26 @@ def _amps(blueprint, setpoint, phases=3, voltage=230, minimum=6, maximum=16, ste
 ])
 def test_power_becomes_current(blueprint, setpoint, settings, expected):
     assert _amps(blueprint, setpoint, **settings) == expected
+
+
+def _session_due(step, limit_entity, limit_state, maximum=16):
+    """The session-limit step's condition rendered as Home Assistant would (states() of the session limit)."""
+    template = step["if"][0]["value_template"]
+    env = jinja2.Environment()
+    env.filters["float"] = lambda value, default=0.0: float(value) if str(value).replace(".", "", 1).isdigit() else default
+    return env.from_string(template).render(session_limit=limit_entity, session_maximum=maximum,
+                                            states=lambda entity: limit_state).strip() == "True"
+
+
+def test_the_session_current_limit_is_kept_at_the_maximum(blueprint):
+    """User, 2026-12-11: the charger uses the lowest of its limits; a session limit left lower held a car back."""
+    inputs = blueprint["blueprint"]["input"]
+    assert inputs["session_current_limit"]["default"] == ""
+    assert inputs["session_current_limit"]["selector"]["entity"]["filter"][0] == {"integration": "ocpp", "domain": "number"}
+    step = _branches(blueprint)[0]["sequence"][1]
+    assert step["then"][0]["action"] == "number.set_value" and step["then"][0]["target"]["entity_id"] == "{{ session_limit }}"
+    assert step["then"][0]["data"]["value"] == "{{ session_maximum | int }}"
+    assert _session_due(step, "number.charger1_session_current_limit", "10")             # lower: set to 16
+    assert not _session_due(step, "number.charger1_session_current_limit", "16")         # already there
+    assert not _session_due(step, "number.charger1_session_current_limit", "unavailable")  # no session running
+    assert not _session_due(step, "", "10")                                              # not set: nothing
